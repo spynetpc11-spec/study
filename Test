@@ -1,0 +1,88 @@
+import os
+from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_community.vectorstores import FAISS
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnablePassthrough
+from langchain_core.output_parsers import StrOutputParser
+
+# 1. Sample FAQ Dataset (Simulating your product database)
+faq_dataset = [
+    {
+        "question": "How do I connect the EcoClean RoboVac to Wi-Fi?",
+        "answer": "Press and hold the Dock button for 5 seconds until the Wi-Fi indicator blinks. Open the EcoClean mobile app, select 'Add Device', and follow the on-screen prompts to connect to your 2.4GHz network."
+    },
+    {
+        "question": "What is the battery life of the vacuum?",
+        "answer": "The EcoClean RoboVac features a high-capacity lithium-ion battery providing up to 120 minutes of continuous cleaning on standard mode. It automatically returns to its charging dock when the battery falls below 15%."
+    },
+    {
+        "question": "Does it work effectively on high-pile carpets or rugs?",
+        "answer": "The RoboVac is optimized for low-to-medium pile carpets, tile, laminate, and hardwood floors. It is not recommended for ultra-thick shag carpets or high-pile rugs."
+    },
+    {
+        "question": "How often should I empty the dustbin and clean the filter?",
+        "answer": "We recommend emptying the dustbin after every cleaning cycle. The high-efficiency HEPA filter should be rinsed with water once a week and replaced every 2 to 3 months."
+    },
+    {
+        "question": "What should I do if the vacuum displays an 'Error 5' red light?",
+        "answer": "Error 5 indicates that the main driving wheels are jammed. Turn off the power switch, flip the vacuum over, clear any tangled hair or debris from the wheels, and restart."
+    }
+]
+
+# Convert the dictionary format into scannable documents for the vector store
+documents = [f"Question: {item['question']}\nAnswer: {item['answer']}" for item in faq_dataset]
+
+def initialize_chatbot():
+    """Initializes the vector store, LLM, and builds the RAG execution chain."""
+    # Initialize OpenAI Embeddings (using the optimized text-embedding-3-small model)
+    embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
+    
+    # Ingest documents into FAISS vector database
+    vector_store = FAISS.from_texts(documents, embeddings)
+    retriever = vector_store.as_retriever(search_kwargs={"k": 2})
+    
+    # Initialize the LLM
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.1)
+    
+    # Define a system prompt that enforces strict grounding
+    template = """You are an expert customer support AI assistant for the EcoClean RoboVac.
+    Use the following pieces of retrieved context to answer the customer's question accurately.
+    If you do not know the answer based on the context, politely state that you cannot find that information, but do not make up answers.
+
+    Context:
+    {context}
+
+    Customer Question: {question}
+    Support Response:"""
+    
+    prompt = ChatPromptTemplate.from_template(template)
+    
+    # Build LangChain Expression Language (LCEL) Chain
+    rag_chain = (
+        {"context": retriever, "question": RunnablePassthrough()}
+        | prompt
+        | llm
+        | StrOutputParser()
+    )
+    
+    return rag_chain
+
+if __name__ == "__main__":
+    # Ensure the OpenAI API key is configured
+    if "OPENAI_API_KEY" not in os.environ:
+        print("[ERROR]: Please set your OPENAI_API_KEY environment variable before running.")
+    else:
+        print("Initializing EcoClean Support Chatbot...")
+        bot_chain = initialize_chatbot()
+        print("\nChatbot is ready! Type your question below (or type 'exit' to quit).\n")
+        
+        while True:
+            user_query = input("You: ")
+            if user_query.lower().strip() == 'exit':
+                print("Goodbye!")
+                break
+            if not user_query.strip():
+                continue
+                
+            response = bot_chain.invoke(user_query)
+            print(f"\nBot: {response}\n" + "-"*50)
